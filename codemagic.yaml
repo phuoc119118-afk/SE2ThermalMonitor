@@ -1,0 +1,30 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Build SE2ThermalMonitor Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Generate Xcode project
+        script: xcodegen generate
+      - name: Build unsigned iOS app
+        script: |
+          xcodebuild build \
+            -project SE2ThermalMonitor.xcodeproj \
+            -scheme SE2ThermalMonitor \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+      - name: Package IPA
+        script: |
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/SE2ThermalMonitor.app Payload/
+          zip -r SE2ThermalMonitor.ipa Payload
+          rm -rf Payload
+    artifacts:
+      - SE2ThermalMonitor.ipa
