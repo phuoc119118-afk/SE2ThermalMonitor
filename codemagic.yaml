@@ -31,24 +31,60 @@ workflows:
           rm -rf Payload
       - name: Publish IPA to GitHub Releases
         script: |
-          set -e
-          REPO="phuoc119118-afk/SE2ThermalMonitor"
-          TAG="v1.0.0"
-          RELEASE_RESP=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/$REPO/releases/tags/$TAG")
-          UPLOAD_URL=$(echo "$RELEASE_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('upload_url','').split('{')[0])")
-          if [ -z "$UPLOAD_URL" ]; then
-            RELEASE_RESP=$(curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" \
-              -d "{\"tag_name\":\"$TAG\",\"target_commitish\":\"main\",\"name\":\"SE2ThermalMonitor $TAG\",\"body\":\"Unsigned IPA built via Codemagic. Sign with SideStore/AltStore/Sideloadly/TrollStore before installing.\"}" \
-              "https://api.github.com/repos/$REPO/releases")
-            UPLOAD_URL=$(echo "$RELEASE_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('upload_url','').split('{')[0])")
-          fi
-          curl -sS -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Content-Type: application/octet-stream" \
-            --data-binary @SE2ThermalMonitor.ipa \
-            "${UPLOAD_URL}?name=SE2ThermalMonitor.ipa"
+          python3 - << 'EOF'
+          import json, os, sys, urllib.request, urllib.error
+
+          repo = "phuoc119118-afk/SE2ThermalMonitor"
+          tag = "v1.0.0"
+          token = os.environ.get("GH_TOKEN", "").strip()
+          if not token:
+              sys.exit("LOI: Bien GH_TOKEN dang trong. Kiem tra group 'github' trong Codemagic.")
+
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "SE2ThermalMonitor-Codemagic",
+          }
+
+          def api(method, url, data=None, content_type=None):
+              req_headers = dict(headers)
+              if content_type:
+                  req_headers["Content-Type"] = content_type
+              req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+              try:
+                  with urllib.request.urlopen(req) as resp:
+                      body = resp.read().decode("utf-8", errors="replace")
+                      return resp.status, (json.loads(body) if body else {})
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode("utf-8", errors="replace")
+
+          status, release = api("GET", f"https://api.github.com/repos/{repo}/releases/tags/{tag}")
+          if status == 404:
+              payload = json.dumps({
+                  "tag_name": tag,
+                  "target_commitish": "main",
+                  "name": f"SE2ThermalMonitor {tag}",
+                  "body": "Unsigned IPA built via Codemagic. Sign with SideStore/AltStore/Sideloadly/TrollStore before installing."
+              }).encode("utf-8")
+              status, release = api("POST", f"https://api.github.com/repos/{repo}/releases", payload, "application/json")
+
+          if status not in (200, 201):
+              sys.exit(f"LOI GitHub API ({status}): {release}")
+
+          for asset in release.get("assets", []):
+              if asset.get("name") == "SE2ThermalMonitor.ipa":
+                  api("DELETE", asset["url"])
+
+          upload_url = release["upload_url"].split("{")[0] + "?name=SE2ThermalMonitor.ipa"
+          with open("SE2ThermalMonitor.ipa", "rb") as f:
+              ipa_bytes = f.read()
+
+          status, result = api("POST", upload_url, ipa_bytes, "application/octet-stream")
+          if status not in (200, 201):
+              sys.exit(f"LOI upload IPA ({status}): {result}")
+
+          print("DA DANG THANH CONG:", result.get("browser_download_url"))
+          EOF
     artifacts:
       - SE2ThermalMonitor.ipa
